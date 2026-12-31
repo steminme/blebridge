@@ -32,7 +32,7 @@
 <body>
 <main>
   <h1>MyCodeLab Gate 0: BLE upload spike</h1>
-  <p class="sub">Web Bluetooth page v0.9. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
+  <p class="sub">Web Bluetooth page v0.10. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
 
   <section>
     <h2>1. Connect</h2>
@@ -59,6 +59,7 @@
         <option value="100">100 bytes</option>
         <option value="180">180 bytes</option>
       </select></label>
+      <label>Write mode <select id="selWmode"><option value="auto">Auto (acknowledged on iPad)</option><option value="resp">Acknowledged (reliable, slower)</option><option value="noresp">Unacknowledged (fast)</option></select></label>
       <label>Pause between writes (ms) <input id="numPause" type="number" min="0" max="50" value="0" style="width:70px"></label>
       <label><input id="chkVerify" type="checkbox" checked> Verify after write</label>
       <label><input id="chkTrace" type="checkbox"> Trace raw bytes in the log</label>
@@ -606,7 +607,7 @@
     constructor() {
       this.fifo = new MCL.ByteFifo();
       this.device = null; this.chRx = null; this.chCtrl = null;
-      this.chunk = 20; this.pauseMs = 0; this.ctrlWaiters = [];
+      this.chunk = 20; this.pauseMs = 0; this.wmode = 'auto'; this.ctrlWaiters = [];
       this.useNoResponse = true; this.onDisconnect = null; this.trace = false;
       this.acks = []; this.ackWaiters = [];
     }
@@ -650,7 +651,9 @@
       if (this.trace) log('  TX ' + bytes.length + ': ' + MCL.toHexStr(bytes.subarray(0, 16)) + (bytes.length > 16 ? ' ...' : ''));
       for (let o = 0; o < bytes.length; o += this.chunk) {
         const part = bytes.subarray(o, Math.min(o + this.chunk, bytes.length));
-        if (this.useNoResponse) await this.chRx.writeValueWithoutResponse(part);
+        const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || navigator.userAgent));
+        const noResp = this.wmode === 'noresp' ? this.useNoResponse : (this.wmode === 'resp' ? false : (this.useNoResponse && !isIos));
+        if (noResp) await this.chRx.writeValueWithoutResponse(part);
         else await this.chRx.writeValue(part);
         if (this.pauseMs) await MCL.sleep(this.pauseMs);
       }
@@ -782,6 +785,7 @@
     t.chunk = parseInt($('selChunk').value, 10);
     t.pauseMs = Math.max(0, parseInt($('numPause').value, 10) || 0);
     t.trace = $('chkTrace').checked;
+    t.wmode = $('selWmode').value;
   }
   function opts(extra) {
     return Object.assign({
