@@ -32,7 +32,7 @@
 <body>
 <main>
   <h1>MyCodeLab Gate 0: BLE upload spike</h1>
-  <p class="sub">Web Bluetooth page v0.11. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
+  <p class="sub">Web Bluetooth page v0.12. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
 
   <section>
     <h2>1. Connect</h2>
@@ -447,8 +447,8 @@
         let a;
         try { a = await t.flashAck(o.ackTimeoutMs); }
         catch (e) { const err = new Error(what + ': ' + e.message); err.soft = true; throw err; }
-        if (a.op !== op && a.status === 0 && strays < 20) {
-          strays++; o.log('Ignored a stray bridge acknowledgement (op 0x' + a.op.toString(16) + ', status 0) while waiting for 0x' + op.toString(16) + ' (' + what + ')');
+        if (a.op !== op && a.status === 0 && strays < 5000) {
+          strays++; if (strays <= 3) o.log('Ignored a stray bridge acknowledgement (op 0x' + a.op.toString(16) + ', status 0) while waiting for 0x' + op.toString(16) + ' (' + what + ')');
           continue;
         }
         if (a.op !== op || a.status !== 0) {
@@ -516,6 +516,8 @@
     }
     res.phases.totalMs = now() - T0;
     res.retries = totalRetries;
+    res.strayAcks = strays;
+    if (strays) o.log('Note: ' + strays + ' stray bridge acknowledgements were ignored in this upload (pages were still verified).');
     res.ok = true;
     return res;
   }
