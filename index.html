@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyCodeLab Gate 0: BLE upload spike</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b2430; --mute:#5b6675; --line:#d9dee5; --ok:#1a7f4b; --bad:#b3261e; --acc:#1f5fbf; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 760px; margin: 0 auto; padding: 14px; }
+  h1 { font-size: 20px; margin: 6px 0 2px; }
+  p.sub { margin: 0 0 12px; color: var(--mute); font-size: 13px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  h2 { font-size: 14px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--mute); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  label { font-size: 13px; color: var(--mute); }
+  select, input[type=number] { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  button { font: inherit; padding: 9px 14px; border: 1px solid var(--acc); background: var(--acc); color: #fff; border-radius: 8px; cursor: pointer; }
+  button.alt { background: #fff; color: var(--acc); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  #status { font-weight: 600; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  progress { width: 100%; height: 14px; }
+  pre#log { background: #0f1620; color: #d6e2f0; padding: 10px; border-radius: 8px; height: 260px; overflow: auto; font: 12px/1.4 ui-monospace,Menlo,Consolas,monospace; white-space: pre-wrap; margin: 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; }
+  textarea { width: 100%; height: 70px; font: 12px ui-monospace,Menlo,Consolas,monospace; }
+  .hint { font-size: 12px; color: var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <h1>MyCodeLab Gate 0: BLE upload spike</h1>
+  <p class="sub">Web Bluetooth page v0.7. Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
+
+  <section>
+    <h2>1. Connect</h2>
+    <div class="row">
+      <button id="btnConnect">Connect to bridge</button>
+      <button id="btnDisconnect" class="alt" disabled>Disconnect</button>
+      <span id="status">Not connected</span>
+    </div>
+    <div class="hint" id="envNote"></div>
+  </section>
+
+  <section>
+    <h2>2. Settings</h2>
+    <div class="row">
+      <label>Board <select id="selBoard"></select></label>
+      <label>Reset <select id="selReset">
+        <option value="bridge">Bridge pulses RESET (automatic)</option>
+        <option value="manual">Manual (press the Uno RESET button)</option>
+      </select></label>
+    </div>
+    <div class="row">
+      <label>BLE write size <select id="selChunk">
+        <option value="20" selected>20 bytes (safe)</option>
+        <option value="100">100 bytes</option>
+        <option value="180">180 bytes</option>
+      </select></label>
+      <label>Pause between writes (ms) <input id="numPause" type="number" min="0" max="50" value="0" style="width:70px"></label>
+      <label><input id="chkVerify" type="checkbox" checked> Verify after write</label>
+      <label><input id="chkTrace" type="checkbox"> Trace raw bytes in the log</label>
+    </div>
+    <div class="hint">If uploads fail, try 20 bytes and a 5 ms pause first, then speed up one step at a time.</div>
+  </section>
+
+  <section>
+    <h2>3. Hex file</h2>
+    <div class="row">
+      <input id="fileHex" type="file" accept=".hex,.ihx,text/plain">
+      <span id="hexInfo" class="hint">No file loaded</span>
+    </div>
+    <div class="row" id="rowSample">
+      <label>Sample <select id="selSample">
+        <option>Blink.hex</option><option>table_8k.hex</option><option>table_20k.hex</option>
+      </select></label>
+      <button id="btnSample" class="alt">Load sample</button>
+      <span class="hint">Samples are files in the <b>samples</b> folder next to this page.</span>
+    </div>
+    <div class="hint">Use the file ending in <b>.ino.hex</b> from Arduino IDE (Sketch &gt; Export Compiled Binary), not the one named <b>with_bootloader</b>. Or paste hex text here:</div>
+    <textarea id="txtHex" placeholder=":100000000C945C000C946E000C946E000C946E00A5"></textarea>
+    <div class="row"><button id="btnPaste" class="alt">Use pasted text</button></div>
+  </section>
+
+  <section>
+    <h2>4. Run</h2>
+    <div class="row">
+      <button id="btnSync" class="alt" disabled>Test sync only</button>
+      <button id="btnUpload" disabled>Upload once</button>
+      <label>Repeat <input id="numRepeat" type="number" min="1" max="50" value="10" style="width:64px"></label>
+      <button id="btnRepeat" disabled>Upload N times</button>
+      <button id="btnCancel" class="alt" disabled>Cancel</button>
+    </div>
+    <div class="row">
+      <button id="btnListen" class="alt" disabled>Listen to Uno for 5 s</button>
+      <span class="hint">Shows what the running sketch prints (the sketch must use 115200 baud).</span>
+    </div>
+    <progress id="bar" value="0" max="1"></progress>
+    <div id="barText" class="hint">&nbsp;</div>
+  </section>
+
+  <section>
+    <h2>Results (for the Gate 0 test log)</h2>
+    <table id="tbl"><thead><tr>
+      <th>#</th><th>Result</th><th>Bytes</th><th>Sync ms</th><th>Write ms</th><th>Verify ms</th><th>Total ms</th><th>Detail</th>
+    </tr></thead><tbody></tbody></table>
+    <div class="row" style="margin-top:8px">
+      <button id="btnCopy" class="alt">Copy results as CSV</button>
+      <span id="summary" class="hint"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Log</h2>
+    <pre id="log"></pre>
+    <div class="row" style="margin-top:8px"><button id="btnCopyLog" class="alt">Copy log</button><button id="btnClearLog" class="alt">Clear log</button></div>
+  </section>
+</main>
+
+<script>
+/*
+ * MyCodeLab Gate 0 spike: Intel HEX parser + STK500v1 uploader (Optiboot).
+ * Transport-agnostic. Works in the browser (global MCL) and in Node (require).
+ *
+ * A "transport" is any object with:
+ *   write(Uint8Array)            -> Promise
+ *   read(n, timeoutMs)           -> Promise<Uint8Array>  (rejects with TimeoutError)
+ *   flush()                      -> discard bytes received so far
+ *   resetTarget(ms)              -> Promise  (only needed when resetMode is 'bridge')
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) { module.exports = factory(); }
+  else { root.MCL = factory(); }
+}(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const STK = Object.freeze({
+    OK: 0x10, FAILED: 0x11, UNKNOWN: 0x12, NODEVICE: 0x13, INSYNC: 0x14, NOSYNC: 0x15,
+    EOP: 0x20,
+    GET_SYNC: 0x30, GET_PARAMETER: 0x41, SET_DEVICE: 0x42, SET_DEVICE_EXT: 0x45,
+    ENTER_PROGMODE: 0x50, LEAVE_PROGMODE: 0x51, LOAD_ADDRESS: 0x55,
+    PROG_PAGE: 0x64, READ_PAGE: 0x74, READ_SIGN: 0x75,
+    MEM_FLASH: 0x46 // 'F'
+  });
+
+  // appLimit = first byte address of the bootloader. Anything at or above it is refused.
+  const BOARDS = Object.freeze({
+    uno:      { label: 'Arduino Uno (Optiboot, 115200 baud)',   baud: 115200, appLimit: 0x7E00, pageSize: 128, syncMode: 0 },
+    nano_new: { label: 'Arduino Nano, new bootloader (115200)', baud: 115200, appLimit: 0x7E00, pageSize: 128, syncMode: 0 },
+    nano_old: { label: 'Arduino Nano, old bootloader (57600)',  baud: 57600,  appLimit: 0x7800, pageSize: 128, syncMode: 1 }
+  });
+
+  const SIGNATURE_328P = [0x1E, 0x95, 0x0F];
+
+  // CRC-16/CCITT-FALSE (init 0xFFFF, poly 0x1021). Check value for "123456789" is 0x29B1.
+  function crc16(bytes) {
+    let c = 0xFFFF;
+    for (let j = 0; j < bytes.length; j++) {
+      c ^= bytes[j] << 8;
+      for (let i = 0; i < 8; i++) c = (c & 0x8000) ? (((c << 1) ^ 0x1021) & 0xFFFF) : ((c << 1) & 0xFFFF);
+    }
+    return c;
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const toHexStr = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join(' ').toUpperCase();
+
+  class TimeoutError extends Error {
+    constructor(message, got) { super(message); this.name = 'TimeoutError'; this.got = got; }
+  }
+
+  /* ---------- byte FIFO with timed waits ---------- */
+  class ByteFifo {
+    constructor() { this.chunks = []; this.length = 0; this.waiters = []; }
+    push(u8) {
+      if (!u8 || !u8.length) return;
+      this.chunks.push(u8); this.length += u8.length; this._wake();
+    }
+    clear() { this.chunks = []; this.length = 0; }
+    take(n) {
+      const out = new Uint8Array(n); let o = 0;
+      while (o < n) {
+        const c = this.chunks[0]; const k = Math.min(c.length, n - o);
+        out.set(c.subarray(0, k), o); o += k;
+        if (k === c.length) this.chunks.shift(); else this.chunks[0] = c.subarray(k);
+      }
+      this.length -= n;
+      return out;
+    }
+    waitFor(n, timeoutMs) {
+      if (this.length >= n) return Promise.resolve(this.take(n));
+      return new Promise((resolve, reject) => {
+        const w = { n, resolve, reject, timer: null };
+        w.timer = setTimeout(() => {
+          const i = this.waiters.indexOf(w); if (i >= 0) this.waiters.splice(i, 1);
+          reject(new TimeoutError('timeout waiting for ' + n + ' bytes', this.length));
+        }, timeoutMs);
+        this.waiters.push(w);
+      });
+    }
+    _wake() {
+      while (this.waiters.length && this.length >= this.waiters[0].n) {
+        const w = this.waiters.shift(); clearTimeout(w.timer); w.resolve(this.take(w.n));
+      }
+    }
+  }
+
+  /* ---------- Intel HEX ---------- */
+  function parseIntelHex(text) {
+    const data = new Uint8Array(0x10000).fill(0xFF);
+    let upper = 0, minAddr = Infinity, maxAddr = -1, count = 0, eof = false;
+    const lines = String(text).split(/\r?\n/);
+    for (let ln = 0; ln < lines.length; ln++) {
+      const line = lines[ln].trim();
+      if (!line) continue;
+      const where = 'Hex line ' + (ln + 1) + ': ';
+      if (line[0] !== ':') throw new Error(where + "does not start with ':'");
+      if (line.length < 11 || (line.length - 1) % 2 !== 0) throw new Error(where + 'bad length');
+      const bytes = new Uint8Array((line.length - 1) / 2);
+      for (let i = 0; i < bytes.length; i++) {
+        const v = parseInt(line.substr(1 + i * 2, 2), 16);
+        if (Number.isNaN(v)) throw new Error(where + 'not hexadecimal');
+        bytes[i] = v;
+      }
+      const len = bytes[0];
+      if (bytes.length !== len + 5) throw new Error(where + 'length field does not match the line');
+      let sum = 0; for (let i = 0; i < bytes.length; i++) sum = (sum + bytes[i]) & 0xFF;
+      if (sum !== 0) throw new Error(where + 'checksum error');
+      const addr = (bytes[1] << 8) | bytes[2];
+      const type = bytes[3];
+      if (type === 0x00) {
+        for (let i = 0; i < len; i++) {
+          const a = upper + addr + i;
+          if (a >= 0x10000) throw new Error(where + 'addresses above 64 KB are not supported');
+          data[a] = bytes[4 + i];
+          if (a < minAddr) minAddr = a;
+          if (a > maxAddr) maxAddr = a;
+        }
+        count += len;
+      } else if (type === 0x01) { eof = true; break; }
+      else if (type === 0x02) { upper = ((bytes[4] << 8) | bytes[5]) * 16; }
+      else if (type === 0x04) {
+        upper = ((bytes[4] << 8) | bytes[5]) * 65536;
+        if (upper !== 0) throw new Error(where + 'addresses above 64 KB are not supported');
+      }
+      /* types 03 and 05 (start address) are ignored */
+    }
+    if (!eof) throw new Error('Hex file has no end-of-file record');
+    if (count === 0) throw new Error('Hex file contains no data');
+    return { data, minAddr, maxAddr, byteCount: count };
+  }
+
+  function buildImage(parsed, board) {
+    const ps = board.pageSize;
+    if (parsed.maxAddr >= board.appLimit) {
+      throw new Error('This hex file uses addresses up to 0x' + parsed.maxAddr.toString(16).toUpperCase() +
+        ', which overlaps the bootloader (starts at 0x' + board.appLimit.toString(16).toUpperCase() +
+        '). Export the compiled sketch WITHOUT the bootloader (not the file named with_bootloader).');
+    }
+    const base = Math.floor(parsed.minAddr / ps) * ps;
+    const end = Math.ceil((parsed.maxAddr + 1) / ps) * ps;
+    return {
+      base, data: parsed.data.slice(base, end),
+      minAddr: parsed.minAddr, maxAddr: parsed.maxAddr, bytes: parsed.byteCount,
+      pages: (end - base) / ps, pageSize: ps
+    };
+  }
+
+  /* ---------- STK500v1 ---------- */
+  async function exchange(t, bytes, respLen, timeoutMs, what) {
+    await t.write(bytes);
+    try { return await t.read(respLen, timeoutMs); }
+    catch (e) {
+      if (e instanceof TimeoutError) throw new Error(what + ': no reply (got ' + e.got + ' of ' + respLen + ' bytes)');
+      throw e;
+    }
+  }
+  function expectSimple(resp, what) {
+    if (resp[0] !== STK.INSYNC || resp[resp.length - 1] !== STK.OK) {
+      throw new Error(what + ': unexpected reply ' + toHexStr(resp));
+    }
+  }
+  async function simple(t, bytes, what, timeoutMs) {
+    const r = await exchange(t, Uint8Array.from(bytes), 2, timeoutMs || 1000, what);
+    expectSimple(r, what);
+  }
+
+  async function enterBootloader(t, o) {
+    const manual = o.resetMode === 'manual';
+    const resets = manual ? 1 : o.resets;
+    const windowMs = manual ? o.manualWindowMs : o.syncWindowMs;
+    for (let r = 1; r <= resets; r++) {
+      if (typeof t.bridgeSync === 'function') {
+        // The ESP32 does the reset, repeated syncs and the signature read itself, so BLE delay
+        // cannot eat the bootloader's short window.
+        if (manual) o.log('PRESS THE UNO RESET BUTTON NOW (waiting up to ' + Math.round(windowMs / 1000) + ' s)');
+        else o.log('Reset ' + r + '/' + resets + ': bridge pulses RESET and syncs');
+        const br = await t.bridgeSync(manual ? 0 : o.resetMs, windowMs, o.syncMode || 0);
+        if (br.status === 0) {
+          o.log('In sync after ' + Math.round(br.syncMs) + ' ms (bridge-side, reset ' + r + ')');
+          return { syncMs: br.syncMs, resetAttempt: r, syncAttempt: 0, bridgeSig: br.sig };
+        }
+        o.log(br.status === 2 ? 'Bootloader answered but the signature read failed' : 'No sync in this window');
+        continue;
+      }
+      if (manual) {
+        o.log('PRESS THE UNO RESET BUTTON NOW (waiting up to ' + Math.round(windowMs / 1000) + ' s)');
+      } else {
+        o.log('Reset ' + r + '/' + resets + ': pulsing the Uno RESET line');
+        await t.resetTarget(o.resetMs);
+      }
+      const t0 = now();
+      let attempts = 0;
+      while (now() - t0 < windowMs) {
+        if (o.isCancelled()) throw new Error('Cancelled');
+        attempts++;
+        t.flush();
+        await t.write(Uint8Array.of(STK.GET_SYNC, STK.EOP));
+        try {
+          const resp = await t.read(2, o.syncTimeoutMs);
+          if (resp[0] === STK.INSYNC && resp[1] === STK.OK) {
+            // Late duplicate replies from earlier attempts can still be in flight.
+            // Let them arrive, discard them, then confirm with one clean exchange.
+            await sleep(o.settleMs);
+            t.flush();
+            await t.write(Uint8Array.of(STK.GET_SYNC, STK.EOP));
+            let confirm = null;
+            try { confirm = await t.read(2, 500); } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
+            if (confirm && confirm[0] === STK.INSYNC && confirm[1] === STK.OK) {
+              await sleep(30);
+              t.flush();
+              const syncMs = now() - t0;
+              o.log('In sync after ' + Math.round(syncMs) + ' ms (reset ' + r + ', attempt ' + attempts + ', confirmed)');
+              return { syncMs, resetAttempt: r, syncAttempt: attempts };
+            }
+            o.log('Sync reply not confirmed (got ' + (confirm ? toHexStr(confirm) : 'nothing') + '), trying again');
+          }
+        } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
+      }
+      o.log('No sync in this window (' + attempts + ' attempts)');
+    }
+    throw new Error('No sync: the Uno bootloader did not answer. Check the reset circuit, baud rate and wiring.');
+  }
+
+  function withDefaults(opts) {
+    return Object.assign({
+      pageSize: 128, verify: true, resetMode: 'bridge', resetMs: 100, resets: 3,
+      syncTimeoutMs: 250, syncWindowMs: 1300, manualWindowMs: 15000, settleMs: 120, queryVersion: false, window: 6, ackTimeoutMs: 5000,
+      readTimeoutMs: 2000, readRetries: 5, recoverMs: 600,
+      log: function () {}, onProgress: function () {}, isCancelled: function () { return false; }
+    }, opts || {});
+  }
+
+  async function openSession(t, o) {
+    const sync = await enterBootloader(t, o);
+    const info = Object.assign({}, sync);
+    if (sync.bridgeSig) {
+      info.signature = toHexStr(sync.bridgeSig);
+      info.signatureOk = SIGNATURE_328P.every((b, i) => sync.bridgeSig[i] === b);
+      info.bootloader = 'not queried';
+      o.log('Signature ' + info.signature + (info.signatureOk ? ' (ATmega328P)' : ' (NOT an ATmega328P: unexpected)'));
+      return info;
+    }
+    if (!o.queryVersion) { info.bootloader = 'not queried'; } else try {
+      const major = await exchange(t, Uint8Array.of(STK.GET_PARAMETER, 0x81, STK.EOP), 3, 1000, 'Get version');
+      const minor = await exchange(t, Uint8Array.of(STK.GET_PARAMETER, 0x82, STK.EOP), 3, 1000, 'Get version');
+      if (major[0] !== STK.INSYNC || major[2] !== STK.OK || minor[0] !== STK.INSYNC || minor[2] !== STK.OK) {
+        throw new Error('bad version reply ' + toHexStr(major) + ' / ' + toHexStr(minor));
+      }
+      info.bootloader = 'param81=' + major[1] + ' param82=' + minor[1];
+    } catch (e) {
+      o.log('Version query unusable (' + e.message + '); continuing');
+      info.bootloader = 'unknown';
+      await sleep(60); t.flush();
+    }
+    const sig = await exchange(t, Uint8Array.of(STK.READ_SIGN, STK.EOP), 5, 1000, 'Read signature');
+    if (sig[0] !== STK.INSYNC || sig[4] !== STK.OK) {
+      throw new Error('Read signature: unexpected reply ' + toHexStr(sig) +
+        (/^[0-9A-F]{2}( [0-9A-F]{2})*$/.test(toHexStr(sig)) && Array.from(sig).some((b) => b >= 0x20 && b < 0x7F && b !== 0x20)
+          ? ' (looks like text: the Uno sketch may be running and printing, so the bootloader is not in control)' : ''));
+    }
+    info.signature = toHexStr(sig.subarray(1, 4));
+    info.signatureOk = SIGNATURE_328P.every((b, i) => sig[1 + i] === b);
+    o.log('Signature ' + info.signature + (info.signatureOk ? ' (ATmega328P)' : ' (NOT an ATmega328P: unexpected)'));
+    return info;
+  }
+
+  async function leave(t) {
+    await simple(t, [STK.LEAVE_PROGMODE, STK.EOP], 'Leave programming mode', 1000);
+  }
+
+  async function syncOnly(t, opts) {
+    const o = withDefaults(opts);
+    const info = await openSession(t, o);
+    await leave(t);
+    return info;
+  }
+
+  const FLASH_STATUS = { 1: 'bootloader did not answer the address command', 2: 'bootloader did not confirm the page write',
+    3: 'bootloader did not return the page', 4: 'bad frame' };
+
+  // Fast path: the ESP32 talks to the bootloader page by page; we stream frames and collect acknowledgements.
+  async function uploadViaBridge(t, image, o, res, T0) {
+    const ps = image.pageSize, pages = image.pages, W = o.window;
+    res.phases.enterMs = now() - T0;
+    await t.flashBegin(ps);
+    const word = (p) => (image.base + p * ps) >> 1;
+    const frameP = (p) => {
+      const f = new Uint8Array(3 + ps);
+      f[0] = 0x50; f[1] = word(p) & 0xFF; f[2] = (word(p) >> 8) & 0xFF;
+      f.set(image.data.subarray(p * ps, (p + 1) * ps), 3);
+      return f;
+    };
+    const frameG = (p) => Uint8Array.of(0x47, word(p) & 0xFF, (word(p) >> 8) & 0xFF);
+    let totalRetries = 0;
+    const ack = async (op, what) => {
+      let a;
+      try { a = await t.flashAck(o.ackTimeoutMs); }
+      catch (e) { const err = new Error(what + ': ' + e.message); err.soft = true; throw err; }
+      if (a.op !== op || a.status !== 0) {
+        throw new Error(what + ': bridge reported status ' + a.status + ' (' + (FLASH_STATUS[a.status] || 'unknown') + ')');
+      }
+      return a;
+    };
+    try {
+      const tW = now();
+      let sent = 0, done = 0;
+      while (done < pages) {
+        if (o.isCancelled()) throw new Error('Cancelled');
+        while (sent < pages && sent - done < W) { await t.flashSend(frameP(sent)); sent++; }
+        await ack(0x50, 'Write page ' + (done + 1) + '/' + pages);
+        done++;
+        o.onProgress({ phase: 'Writing', done, total: pages });
+      }
+      res.phases.writeMs = now() - tW;
+
+      if (o.verify) {
+        const tV = now();
+        sent = 0; done = 0; let retries = 0;
+        while (done < pages) {
+          if (o.isCancelled()) throw new Error('Cancelled');
+          while (sent < pages && sent - done < W) { await t.flashSend(frameG(sent)); sent++; }
+          const what = 'Read page ' + (done + 1) + '/' + pages;
+          let a = null, data = null, lost = null;
+          try {
+            a = await ack(0x47, what);
+            data = await t.read(ps, o.readTimeoutMs);
+          } catch (e) {
+            if (e.soft || e instanceof TimeoutError) lost = e.message; else throw e;
+          }
+          if (!lost && a.crc !== undefined && crc16(data) !== a.crc) lost = 'data damaged or incomplete in transit (CRC mismatch)';
+          if (lost) {
+            // A Bluetooth notification went missing. Discard everything in flight and read again.
+            retries++; totalRetries++;
+            if (retries > o.readRetries) throw new Error(what + ': ' + lost + ' (gave up after ' + o.readRetries + ' retries)');
+            o.log(what + ': ' + lost + '; retry ' + retries + '/' + o.readRetries);
+            await sleep(o.recoverMs);
+            t.flush();
+            if (typeof t.flashDrain === 'function') t.flashDrain();
+            sent = done;
+            continue;
+          }
+          retries = 0;
+          const expect = image.data.subarray(done * ps, (done + 1) * ps);
+          for (let i = 0; i < ps; i++) {
+            if (data[i] !== expect[i]) {
+              const addr = image.base + done * ps + i;
+              throw new Error('Verify failed at flash address 0x' + addr.toString(16).toUpperCase() +
+                ' (read 0x' + data[i].toString(16) + ', expected 0x' + expect[i].toString(16) + '); the transfer was intact (CRC ok), so the flash content differs');
+            }
+          }
+          done++;
+          o.onProgress({ phase: 'Verifying', done, total: pages });
+        }
+        res.phases.verifyMs = now() - tV;
+      }
+      await t.flashSend(Uint8Array.of(0x51));
+      await ack(0x51, 'Leave programming mode');
+    } finally {
+      try { if (typeof t.flashEnd === 'function') await t.flashEnd(); } catch (e) { /* ignore */ }
+    }
+    res.phases.totalMs = now() - T0;
+    res.retries = totalRetries;
+    res.ok = true;
+    return res;
+  }
+
+  async function uploadHex(t, image, opts) {
+    const o = withDefaults(opts);
+    const ps = image.pageSize || o.pageSize;
+    const res = { ok: false, bytes: image.bytes, pages: image.pages, phases: {} };
+    const T0 = now();
+
+    const info = await openSession(t, o);
+    Object.assign(res, info);
+    res.phases.enterMs = now() - T0;
+
+    if (info.bridgeSig && typeof t.flashBegin === 'function' && o.useFlashMode !== false) {
+      return await uploadViaBridge(t, image, o, res, T0);
+    }
+
+    // Device parameters (Optiboot ignores the values but expects the bytes). Skipped on the
+    // bridge path: Optiboot keeps no state from these, and each one costs a slow BLE round trip.
+    if (!info.bridgeSig) await simple(t, [STK.SET_DEVICE, 0x86, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x03, 0xFF, 0xFF, 0xFF, 0xFF,
+      0x00, 0x80, 0x04, 0x00, 0x00, 0x00, 0x80, 0x00, STK.EOP], 'Set device');
+    if (!info.bridgeSig) await simple(t, [STK.SET_DEVICE_EXT, 0x05, 0x04, 0xD7, 0xC2, 0x00, STK.EOP], 'Set device (ext)');
+    if (!info.bridgeSig) await simple(t, [STK.ENTER_PROGMODE, STK.EOP], 'Enter programming mode');
+
+    const tW = now();
+    for (let p = 0; p < image.pages; p++) {
+      if (o.isCancelled()) throw new Error('Cancelled');
+      const byteAddr = image.base + p * ps;
+      const word = byteAddr >> 1;
+      await simple(t, [STK.LOAD_ADDRESS, word & 0xFF, (word >> 8) & 0xFF, STK.EOP], 'Load address', 1000);
+      const page = image.data.subarray(p * ps, (p + 1) * ps);
+      const msg = new Uint8Array(4 + ps + 1);
+      msg[0] = STK.PROG_PAGE; msg[1] = (ps >> 8) & 0xFF; msg[2] = ps & 0xFF; msg[3] = STK.MEM_FLASH;
+      msg.set(page, 4); msg[4 + ps] = STK.EOP;
+      const r = await exchange(t, msg, 2, 3000, 'Write page ' + (p + 1) + '/' + image.pages);
+      expectSimple(r, 'Write page ' + (p + 1) + '/' + image.pages);
+      o.onProgress({ phase: 'Writing', done: p + 1, total: image.pages });
+    }
+    res.phases.writeMs = now() - tW;
+
+    if (o.verify) {
+      const tV = now();
+      for (let p = 0; p < image.pages; p++) {
+        if (o.isCancelled()) throw new Error('Cancelled');
+        const byteAddr = image.base + p * ps;
+        const word = byteAddr >> 1;
+        await simple(t, [STK.LOAD_ADDRESS, word & 0xFF, (word >> 8) & 0xFF, STK.EOP], 'Load address (verify)', 1000);
+        const r = await exchange(t, Uint8Array.of(STK.READ_PAGE, (ps >> 8) & 0xFF, ps & 0xFF, STK.MEM_FLASH, STK.EOP),
+          ps + 2, 3000, 'Read page ' + (p + 1) + '/' + image.pages);
+        if (r[0] !== STK.INSYNC || r[ps + 1] !== STK.OK) throw new Error('Read page: unexpected reply framing ' + toHexStr(r.subarray(0, 4)));
+        const expect = image.data.subarray(p * ps, (p + 1) * ps);
+        for (let i = 0; i < ps; i++) {
+          if (r[1 + i] !== expect[i]) {
+            throw new Error('Verify failed at flash address 0x' + (byteAddr + i).toString(16).toUpperCase() +
+              ' (read 0x' + r[1 + i].toString(16) + ', expected 0x' + expect[i].toString(16) + ')');
+          }
+        }
+        o.onProgress({ phase: 'Verifying', done: p + 1, total: image.pages });
+      }
+      res.phases.verifyMs = now() - tV;
+    }
+
+    await leave(t);
+    res.phases.totalMs = now() - T0;
+    res.ok = true;
+    return res;
+  }
+
+  return {
+    STK, BOARDS, TimeoutError, ByteFifo, crc16,
+    parseIntelHex, buildImage, uploadHex, syncOnly, sleep, toHexStr
+  };
+}));
+
+</script>
+<script>
+(function () {
+  'use strict';
+  const SERVICE = '6e400001-b5a8-f393-e0a9-e50e24dcca9e';
+  const CH_WRITE = '6e400002-b5a8-f393-e0a9-e50e24dcca9e';
+  const CH_NOTIFY = '6e400003-b5a8-f393-e0a9-e50e24dcca9e';
+  const CH_CTRL = '6e400004-b5a8-f393-e0a9-e50e24dcca9e';
+
+  const $ = (id) => document.getElementById(id);
+  const logEl = $('log');
+  function log(msg) {
+    const t = new Date();
+    const stamp = t.toTimeString().slice(0, 8) + '.' + String(t.getMilliseconds()).padStart(3, '0');
+    logEl.textContent += stamp + '  ' + msg + '\n';
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  /* ---------- Web Bluetooth transport ---------- */
+  class BleTransport {
+    constructor() {
+      this.fifo = new MCL.ByteFifo();
+      this.device = null; this.chRx = null; this.chCtrl = null;
+      this.chunk = 20; this.pauseMs = 0; this.ctrlWaiters = [];
+      this.useNoResponse = true; this.onDisconnect = null; this.trace = false;
+      this.acks = []; this.ackWaiters = [];
+    }
+    async connect() {
+      this.device = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: 'MCL-Bridge' }], optionalServices: [SERVICE]
+      });
+      this.device.addEventListener('gattserverdisconnected', () => { log('BLE disconnected'); if (this.onDisconnect) this.onDisconnect(); });
+      log('Connecting to ' + this.device.name + ' ...');
+      const server = await this.device.gatt.connect();
+      const svc = await server.getPrimaryService(SERVICE);
+      this.chRx = await svc.getCharacteristic(CH_WRITE);
+      const chTx = await svc.getCharacteristic(CH_NOTIFY);
+      this.chCtrl = await svc.getCharacteristic(CH_CTRL);
+      this.useNoResponse = !!this.chRx.properties.writeWithoutResponse && typeof this.chRx.writeValueWithoutResponse === 'function';
+      chTx.addEventListener('characteristicvaluechanged', (e) => {
+        const rx = new Uint8Array(e.target.value.buffer.slice(e.target.value.byteOffset, e.target.value.byteOffset + e.target.value.byteLength));
+        if (this.trace) log('  RX ' + rx.length + ': ' + MCL.toHexStr(rx.subarray(0, 40)) + (rx.length > 40 ? ' ...' : ''));
+        this.fifo.push(rx);
+      });
+      this.chCtrl.addEventListener('characteristicvaluechanged', (e) => {
+        const v = e.target.value; const b = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+        if (this.trace) log('  CTRL ' + MCL.toHexStr(b));
+        if (b[0] === 0x41) {   // 'A': page acknowledgement from flash mode
+          const a = { op: b[1], status: b[2] };
+          if (b.length >= 5) a.crc = b[3] | (b[4] << 8);
+          if (this.ackWaiters.length) { const w = this.ackWaiters.shift(); clearTimeout(w.timer); w.resolve(a); } else this.acks.push(a);
+          return;
+        }
+        const i = this.ctrlWaiters.findIndex((w) => w.cmd === b[0]);
+        if (i >= 0) { const w = this.ctrlWaiters.splice(i, 1)[0]; clearTimeout(w.timer); w.resolve(b); }
+      });
+      await chTx.startNotifications();
+      await this.chCtrl.startNotifications();
+      log('Connected. Write mode: ' + (this.useNoResponse ? 'without response' : 'with response'));
+      return this.device.name;
+    }
+    disconnect() { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); }
+    get connected() { return !!(this.device && this.device.gatt.connected); }
+    async write(bytes) {
+      if (this.trace) log('  TX ' + bytes.length + ': ' + MCL.toHexStr(bytes.subarray(0, 16)) + (bytes.length > 16 ? ' ...' : ''));
+      for (let o = 0; o < bytes.length; o += this.chunk) {
+        const part = bytes.subarray(o, Math.min(o + this.chunk, bytes.length));
+        if (this.useNoResponse) await this.chRx.writeValueWithoutResponse(part);
+        else await this.chRx.writeValue(part);
+        if (this.pauseMs) await MCL.sleep(this.pauseMs);
+      }
+    }
+    read(n, ms) { return this.fifo.waitFor(n, ms); }
+    flush() { this.fifo.clear(); }
+    ctrl(bytes, ackCmd, timeoutMs) {
+      return new Promise(async (resolve, reject) => {
+        const w = { cmd: ackCmd, resolve, timer: setTimeout(() => {
+          const i = this.ctrlWaiters.indexOf(w); if (i >= 0) this.ctrlWaiters.splice(i, 1);
+          reject(new Error('Bridge did not acknowledge command ' + String.fromCharCode(ackCmd)));
+        }, timeoutMs) };
+        this.ctrlWaiters.push(w);
+        try { await this.chCtrl.writeValue(Uint8Array.from(bytes)); }
+        catch (e) { clearTimeout(w.timer); reject(e); }
+      });
+    }
+    async resetTarget(ms) {
+      await this.ctrl([0x52, ms & 0xFF, (ms >> 8) & 0xFF], 0x52, ms + 3000);   // 'R'
+      this.fifo.clear();
+    }
+    async _bridgeSync(resetMs, windowMs, mode) {
+      const r = await this.ctrl([0x53, resetMs & 0xFF, (resetMs >> 8) & 0xFF, windowMs & 0xFF, (windowMs >> 8) & 0xFF, mode & 0xFF], 0x53, windowMs + 4000); // 'S'
+      this.fifo.clear();
+      return { status: r[1], syncMs: r[2] | (r[3] << 8), sig: Uint8Array.of(r[4], r[5], r[6]) };
+    }
+    async _flashBegin(ps) { await this.ctrl([0x4D, 1, ps & 0xFF], 0x4D, 3000); this.fifo.clear(); this.acks = []; }   // 'M'
+    async _flashEnd() { await this.ctrl([0x4D, 0], 0x4D, 3000); }
+    async _flashSend(frame) { await this.write(frame); }
+    flashDrain() { this.acks = []; }
+    _flashAck(ms) {
+      if (this.acks.length) return Promise.resolve(this.acks.shift());
+      return new Promise((resolve, reject) => {
+        const w = { resolve, timer: setTimeout(() => {
+          const i = this.ackWaiters.indexOf(w); if (i >= 0) this.ackWaiters.splice(i, 1);
+          reject(new Error('no acknowledgement from the bridge for ' + ms + ' ms'));
+        }, ms) };
+        this.ackWaiters.push(w);
+      });
+    }
+    async version() {
+      const r = await this.ctrl([0x56], 0x56, 2000);                           // 'V'
+      return r[1] + '.' + r[2];
+    }
+    async setBaud(b) {
+      await this.ctrl([0x42, b & 0xFF, (b >> 8) & 0xFF, (b >> 16) & 0xFF, (b >>> 24) & 0xFF], 0x42, 2000); // 'B'
+      this.fifo.clear();
+    }
+  }
+
+  /* ---------- state ---------- */
+  const t = new BleTransport();
+  let hexText = '', hexName = '', busy = false, cancelled = false;
+  const results = []; // for CSV
+
+  const sel = $('selBoard');
+  Object.keys(MCL.BOARDS).forEach((k) => { const o = document.createElement('option'); o.value = k; o.textContent = MCL.BOARDS[k].label; sel.appendChild(o); });
+
+  if (!navigator.bluetooth) {
+    $('envNote').innerHTML = '<span class="bad">This browser has no Web Bluetooth.</span> On iPad open this page in the <b>Bluefy</b> browser (Safari cannot). On Windows use Chrome or Edge.';
+    $('btnConnect').disabled = true;
+  } else if (!window.isSecureContext) {
+    $('envNote').innerHTML = '<span class="bad">This page is not a secure context.</span> Open it through https:// or http://localhost.';
+    $('btnConnect').disabled = true;
+  } else {
+    $('envNote').textContent = 'Ready. Power the ESP32 bridge, then press Connect.';
+  }
+
+  function refresh() {
+    const c = t.connected;
+    $('btnConnect').disabled = c || busy || !navigator.bluetooth || !window.isSecureContext;
+    $('btnDisconnect').disabled = !c || busy;
+    $('btnSync').disabled = !c || busy;
+    $('btnUpload').disabled = !c || busy || !hexText;
+    $('btnRepeat').disabled = !c || busy || !hexText;
+    $('btnListen').disabled = !c || busy;
+    $('btnCancel').disabled = !busy;
+  }
+  function setStatus(text, cls) { const s = $('status'); s.textContent = text; s.className = cls || ''; }
+
+  t.onDisconnect = () => { setStatus('Disconnected', 'bad'); refresh(); };
+
+  $('btnConnect').onclick = async () => {
+    try {
+      const name = await t.connect();
+      setStatus('Connected: ' + name, 'ok');
+      t.bridgeSync = undefined;
+      try {
+        const v = await t.version();
+        log('Bridge firmware v' + v);
+        const [maj, min] = v.split('.').map(Number);
+        if (maj > 0 || min >= 3) { t.bridgeSync = t._bridgeSync.bind(t); log('Bridge-side reset+sync available'); }
+        t.flashBegin = undefined; t.flashEnd = undefined; t.flashSend = undefined; t.flashAck = undefined;
+        if (maj > 0 || min >= 4) {
+          t.flashBegin = t._flashBegin.bind(t); t.flashEnd = t._flashEnd.bind(t); t.flashSend = t._flashSend.bind(t); t.flashAck = t._flashAck.bind(t); t.flashDrain = t.flashDrain.bind(t);
+          log('Bridge-side page programming available (fast path)');
+        }
+        else log('Old bridge firmware: using slow page-side sync, which can fail. Reflash the ESP32 with v0.5 or later.');
+      } catch (e) { log('Version query failed: ' + e.message); }
+    } catch (e) { setStatus('Connect failed', 'bad'); log('Connect failed: ' + e.message); }
+    refresh();
+  };
+  $('btnDisconnect').onclick = () => { t.disconnect(); refresh(); };
+
+  function loadHex(text, name) {
+    try {
+      const p = MCL.parseIntelHex(text);
+      hexText = text; hexName = name;
+      $('hexInfo').textContent = name + ': ' + p.byteCount + ' bytes, 0x' + p.minAddr.toString(16).toUpperCase() + '-0x' + p.maxAddr.toString(16).toUpperCase();
+      log('Loaded ' + name + ' (' + p.byteCount + ' bytes)');
+    } catch (e) { hexText = ''; $('hexInfo').innerHTML = '<span class="bad">' + e.message + '</span>'; log('Hex error: ' + e.message); }
+    refresh();
+  }
+  $('fileHex').onchange = (ev) => {
+    const f = ev.target.files[0]; if (!f) return;
+    const r = new FileReader(); r.onload = () => loadHex(String(r.result), f.name); r.readAsText(f);
+  };
+  $('btnPaste').onclick = () => loadHex($('txtHex').value, 'pasted hex');
+  $('btnSample').onclick = async () => {
+    const name = $('selSample').value;
+    try {
+      const r = await fetch('samples/' + name, { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' (is samples/' + name + ' published next to this page?)');
+      loadHex(await r.text(), name);
+    } catch (e) { log('Could not load sample ' + name + ': ' + e.message); }
+  };
+
+  function applySettings() {
+    t.chunk = parseInt($('selChunk').value, 10);
+    t.pauseMs = Math.max(0, parseInt($('numPause').value, 10) || 0);
+    t.trace = $('chkTrace').checked;
+  }
+  function opts(extra) {
+    return Object.assign({
+      verify: $('chkVerify').checked, resetMode: $('selReset').value,
+      log: log, isCancelled: () => cancelled, syncMode: board().syncMode,
+      onProgress: (p) => { $('bar').max = p.total; $('bar').value = p.done; $('barText').textContent = p.phase + ' page ' + p.done + ' / ' + p.total; }
+    }, extra || {});
+  }
+  function board() { return MCL.BOARDS[$('selBoard').value]; }
+  async function ensureBaud() {
+    const b = board().baud;
+    await t.setBaud(b);
+    log('Bridge UART set to ' + b + ' baud');
+  }
+  async function guard(fn) {
+    if (busy) return;
+    busy = true; cancelled = false; applySettings(); refresh();
+    try { await fn(); } catch (e) { log('ERROR: ' + e.message); setStatus('Error: ' + e.message, 'bad'); }
+    busy = false; refresh();
+  }
+
+  function addRow(n, res, err) {
+    const ph = res && res.phases || {};
+    const row = {
+      n, ok: !!(res && res.ok), bytes: res ? res.bytes : '', sync: res && res.syncMs ? Math.round(res.syncMs) : '',
+      write: ph.writeMs ? Math.round(ph.writeMs) : '', verify: ph.verifyMs ? Math.round(ph.verifyMs) : '',
+      total: ph.totalMs ? Math.round(ph.totalMs) : '', detail: err || (((res && res.signature) || '') + (res && res.retries ? ' retries=' + res.retries : ''))
+    };
+    results.push(row);
+    const tr = document.createElement('tr');
+    [row.n, row.ok ? 'PASS' : 'FAIL', row.bytes, row.sync, row.write, row.verify, row.total, row.detail].forEach((v, i) => {
+      const td = document.createElement('td'); td.textContent = v;
+      if (i === 1) td.className = row.ok ? 'ok' : 'bad';
+      tr.appendChild(td);
+    });
+    $('tbl').tBodies[0].appendChild(tr);
+    return row;
+  }
+
+  async function oneUpload(n) {
+    const b = board();
+    const image = MCL.buildImage(MCL.parseIntelHex(hexText), b);
+    log('Upload #' + n + ': ' + image.bytes + ' bytes in ' + image.pages + ' pages, board ' + b.label);
+    try {
+      const res = await MCL.uploadHex(t, image, opts({ pageSize: b.pageSize }));
+      addRow(n, res);
+      log('Upload #' + n + ' PASS in ' + Math.round(res.phases.totalMs) + ' ms');
+      return true;
+    } catch (e) {
+      addRow(n, null, e.message);
+      log('Upload #' + n + ' FAIL: ' + e.message);
+      return false;
+    }
+  }
+  function summarize() {
+    const ok = results.filter((r) => r.ok).length;
+    const times = results.filter((r) => r.ok).map((r) => r.total).sort((a, b) => a - b);
+    const med = times.length ? times[Math.floor(times.length / 2)] : 0;
+    $('summary').textContent = ok + ' of ' + results.length + ' passed' + (med ? ', median ' + med + ' ms' : '');
+  }
+
+  $('btnSync').onclick = () => guard(async () => {
+    await ensureBaud();
+    setStatus('Syncing...');
+    const info = await MCL.syncOnly(t, opts());
+    setStatus('Sync OK: signature ' + info.signature + (info.signatureOk ? ' (ATmega328P)' : ''), info.signatureOk ? 'ok' : 'bad');
+    log('Sync-only test passed. Bootloader ' + info.bootloader + ', sync took ' + Math.round(info.syncMs) + ' ms');
+  });
+  $('btnUpload').onclick = () => guard(async () => {
+    await ensureBaud();
+    setStatus('Uploading...');
+    const ok = await oneUpload(results.length + 1);
+    summarize();
+    setStatus(ok ? 'Upload OK (verified)' : 'Upload failed', ok ? 'ok' : 'bad');
+  });
+  $('btnRepeat').onclick = () => guard(async () => {
+    await ensureBaud();
+    const N = Math.max(1, Math.min(50, parseInt($('numRepeat').value, 10) || 10));
+    let streak = 0, best = 0;
+    for (let i = 1; i <= N && !cancelled; i++) {
+      setStatus('Upload ' + i + ' of ' + N + ' ...');
+      const ok = await oneUpload(results.length + 1);
+      streak = ok ? streak + 1 : 0; best = Math.max(best, streak);
+      summarize();
+      await MCL.sleep(1500);   // let the sketch start between runs
+    }
+    setStatus('Repeat finished. Longest streak of passes: ' + best, best >= N ? 'ok' : 'bad');
+    log('Repeat run finished: longest streak ' + best + ' of ' + N);
+  });
+  $('btnCancel').onclick = () => { cancelled = true; log('Cancel requested'); };
+
+  $('btnListen').onclick = () => guard(async () => {
+    await ensureBaud();
+    t.flush();
+    log('Listening for 5 s ...');
+    const bytes = [];
+    const end = Date.now() + 5000;
+    while (Date.now() < end) {
+      try { const b = await t.read(1, 200); bytes.push(b[0]); } catch (e) { /* timeout is fine */ }
+    }
+    const text = bytes.map((c) => (c >= 32 && c < 127) || c === 10 ? String.fromCharCode(c) : (c === 13 ? '' : '\\x' + c.toString(16).padStart(2, '0'))).join('');
+    log('Received ' + bytes.length + ' bytes:\n' + (text || '(nothing)'));
+  });
+
+  $('btnCopy').onclick = async () => {
+    const lines = ['n,result,bytes,sync_ms,write_ms,verify_ms,total_ms,detail'].concat(
+      results.map((r) => [r.n, r.ok ? 'PASS' : 'FAIL', r.bytes, r.sync, r.write, r.verify, r.total, '"' + String(r.detail).replace(/"/g, "'") + '"'].join(',')));
+    try { await navigator.clipboard.writeText(lines.join('\n')); log('Results copied'); } catch (e) { log('Copy failed: ' + e.message); }
+  };
+  $('btnCopyLog').onclick = async () => { try { await navigator.clipboard.writeText(logEl.textContent); } catch (e) { log('Copy failed: ' + e.message); } };
+  $('btnClearLog').onclick = () => { logEl.textContent = ''; };
+
+  if (location.protocol === 'file:') { const r = $('rowSample'); if (r) r.style.display = 'none'; }
+  refresh();
+  log('Page ready. ' + (navigator.bluetooth ? 'Web Bluetooth available.' : 'Web Bluetooth NOT available in this browser.'));
+})();
+</script>
+</body>
+</html>
