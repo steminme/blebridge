@@ -32,7 +32,7 @@
 <body>
 <main>
   <h1>MyCodeLab Gate 0: BLE upload spike</h1>
-  <p class="sub">Web Bluetooth page v0.10. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
+  <p class="sub">Web Bluetooth page v0.11. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
 
   <section>
     <h2>1. Connect</h2>
@@ -441,14 +441,21 @@
     };
     const frameG = (p) => Uint8Array.of(0x47, word(p) & 0xFF, (word(p) >> 8) & 0xFF);
     let totalRetries = 0;
+    let strays = 0;
     const ack = async (op, what) => {
-      let a;
-      try { a = await t.flashAck(o.ackTimeoutMs); }
-      catch (e) { const err = new Error(what + ': ' + e.message); err.soft = true; throw err; }
-      if (a.op !== op || a.status !== 0) {
-        throw new Error(what + ': bridge reported status ' + a.status + ' (' + (FLASH_STATUS[a.status] || 'unknown') + ')');
+      for (;;) {
+        let a;
+        try { a = await t.flashAck(o.ackTimeoutMs); }
+        catch (e) { const err = new Error(what + ': ' + e.message); err.soft = true; throw err; }
+        if (a.op !== op && a.status === 0 && strays < 20) {
+          strays++; o.log('Ignored a stray bridge acknowledgement (op 0x' + a.op.toString(16) + ', status 0) while waiting for 0x' + op.toString(16) + ' (' + what + ')');
+          continue;
+        }
+        if (a.op !== op || a.status !== 0) {
+          throw new Error(what + ': bridge reported op 0x' + a.op.toString(16) + ' status ' + a.status + ' (' + (FLASH_STATUS[a.status] || 'unknown') + ')');
+        }
+        return a;
       }
-      return a;
     };
     try {
       const tW = now();
@@ -775,8 +782,15 @@
   $('btnSample').onclick = async () => {
     const name = $('selSample').value;
     try {
-      const r = await fetch('samples/' + name, { cache: 'no-store' });
-      if (!r.ok) throw new Error('HTTP ' + r.status + '. The samples folder is not published next to this page. Upload it to the repository, or use Choose File / paste hex instead.');
+      const base = name.replace(/\.hex$/i, '');
+      const tries = [name, base + '.ino.hex', base + '.ino.with_bootloader.hex'];
+      let r = null, tried = [];
+      for (const n of tries) {
+        r = await fetch('samples/' + n, { cache: 'no-store' });
+        tried.push(n + ' -> ' + r.status);
+        if (r.ok) break;
+      }
+      if (!r.ok) throw new Error('not found. Tried: ' + tried.join(', ') + '. Check that the samples folder is next to index.html and the file names match (names are case-sensitive).');
       loadHex(await r.text(), name);
     } catch (e) { log('Could not load sample ' + name + ': ' + e.message); }
   };
