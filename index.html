@@ -32,7 +32,7 @@
 <body>
 <main>
   <h1>MyCodeLab Gate 0: BLE upload spike</h1>
-  <p class="sub">Web Bluetooth page v0.13. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
+  <p class="sub">Web Bluetooth page v0.15. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno or Nano through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
 
   <section>
     <h2>1. Connect</h2>
@@ -50,7 +50,7 @@
       <label>Board <select id="selBoard"></select></label>
       <label>Reset <select id="selReset">
         <option value="bridge">Bridge pulses RESET (automatic)</option>
-        <option value="manual">Manual (press the Uno RESET button)</option>
+        <option value="manual">Manual (press the board RESET button)</option>
       </select></label>
     </div>
     <div class="row">
@@ -96,7 +96,7 @@
       <button id="btnCancel" class="alt" disabled>Cancel</button>
     </div>
     <div class="row">
-      <button id="btnListen" class="alt" disabled>Listen to Uno for 5 s</button>
+      <button id="btnListen" class="alt" disabled>Listen to board for 5 s</button>
       <span class="hint">Shows what the running sketch prints (the sketch must use 115200 baud).</span>
     </div>
     <progress id="bar" value="0" max="1"></progress>
@@ -335,7 +335,7 @@
       if (manual) {
         o.log('PRESS THE UNO RESET BUTTON NOW (waiting up to ' + Math.round(windowMs / 1000) + ' s)');
       } else {
-        o.log('Reset ' + r + '/' + resets + ': pulsing the Uno RESET line');
+        o.log('Reset ' + r + '/' + resets + ': pulsing the board RESET line');
         await t.resetTarget(o.resetMs);
       }
       const t0 = now();
@@ -368,7 +368,7 @@
       }
       o.log('No sync in this window (' + attempts + ' attempts)');
     }
-    throw new Error('No sync: the Uno bootloader did not answer. Check the reset circuit, baud rate and wiring.');
+    throw new Error('No sync: the board\'s bootloader did not answer. Check first that the Arduino board has power, then the reset circuit, baud rate and wiring.');
   }
 
   function withDefaults(opts) {
@@ -406,7 +406,7 @@
     if (sig[0] !== STK.INSYNC || sig[4] !== STK.OK) {
       throw new Error('Read signature: unexpected reply ' + toHexStr(sig) +
         (/^[0-9A-F]{2}( [0-9A-F]{2})*$/.test(toHexStr(sig)) && Array.from(sig).some((b) => b >= 0x20 && b < 0x7F && b !== 0x20)
-          ? ' (looks like text: the Uno sketch may be running and printing, so the bootloader is not in control)' : ''));
+          ? ' (looks like text: the board\'s sketch may be running and printing, so the bootloader is not in control)' : ''));
     }
     info.signature = toHexStr(sig.subarray(1, 4));
     info.signatureOk = SIGNATURE_328P.every((b, i) => sig[1 + i] === b);
@@ -425,8 +425,8 @@
     return info;
   }
 
-  const FLASH_STATUS = { 1: 'bootloader did not answer the address command', 2: 'bootloader did not confirm the page write',
-    3: 'bootloader did not return the page', 4: 'bad frame' };
+  const FLASH_STATUS = { 1: 'bootloader did not answer the address command. If this appears part-way through an upload, check the board\'s power', 2: 'bootloader did not confirm the page write. If this appears part-way through an upload, check the board\'s power',
+    3: 'bootloader did not return the page. If this appears part-way through an upload, check the board\'s power', 4: 'bad frame' };
 
   // Fast path: the ESP32 talks to the bootloader page by page; we stream frames and collect acknowledgements.
   async function uploadViaBridge(t, image, o, res, T0) {
@@ -714,6 +714,7 @@
         this.ackWaiters.push(w);
       });
     }
+    async setLed(ok) { try { await this.chCtrl.writeValue(Uint8Array.of(0x4C, ok ? 0 : 1)); } catch (e) { /* LED hint only */ } }
     async version() {
       const r = await this.ctrl([0x56], 0x56, 2000);                           // 'V'
       return r[1] + '.' + r[2];
@@ -766,6 +767,7 @@
         log('Bridge firmware v' + v);
         const [maj, min] = v.split('.').map(Number);
         if (maj > 0 || min >= 3) { t.bridgeSync = t._bridgeSync.bind(t); log('Bridge-side reset+sync available'); }
+        t.ledCmd = (maj > 0 || min >= 7);
         t.flashBegin = undefined; t.flashEnd = undefined; t.flashSend = undefined; t.flashAck = undefined;
         if (maj > 0 || min >= 4) {
           t.flashBegin = t._flashBegin.bind(t); t.flashEnd = t._flashEnd.bind(t); t.flashSend = t._flashSend.bind(t); t.flashAck = t._flashAck.bind(t); t.flashDrain = t.flashDrain.bind(t);
@@ -859,10 +861,12 @@
     try {
       const res = await MCL.uploadHex(t, image, opts({ pageSize: b.pageSize }));
       addRow(n, res);
+      if (t.ledCmd) t.setLed(true);
       log('Upload #' + n + ' PASS in ' + Math.round(res.phases.totalMs) + ' ms');
       return true;
     } catch (e) {
       addRow(n, null, e.message);
+      if (t.ledCmd) t.setLed(false);
       log('Upload #' + n + ' FAIL: ' + e.message);
       return false;
     }
