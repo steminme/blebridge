@@ -32,7 +32,7 @@
 <body>
 <main>
   <h1>MyCodeLab Gate 0: BLE upload spike</h1>
-  <p class="sub">Web Bluetooth page v0.12. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
+  <p class="sub">Web Bluetooth page v0.13. <span id="alive" style="color:#b3261e">Script NOT running yet.</span> Uploads a compiled .hex file to an Arduino Uno through the ESP32 BLE bridge. Spike only; not the shipping app.</p>
 
   <section>
     <h2>1. Connect</h2>
@@ -134,6 +134,7 @@
     b.textContent += msg + '\n';
   }
   window.addEventListener('error', function (e) {
+    if (e.message === 'Script error.' && !e.filename && !e.lineno) { return; }   // generic cross-origin message, e.g. injected by the browser app
     show('Script error: ' + (e.message || 'unknown') + (e.filename ? ' @' + e.filename.split('/').pop() : '') + (e.lineno ? ':' + e.lineno : ''));
   });
   window.addEventListener('unhandledrejection', function (e) {
@@ -441,7 +442,7 @@
     };
     const frameG = (p) => Uint8Array.of(0x47, word(p) & 0xFF, (word(p) >> 8) & 0xFF);
     let totalRetries = 0;
-    let strays = 0;
+    let strays = 0, lostAcks = 0, lostRun = 0;
     const ack = async (op, what) => {
       for (;;) {
         let a;
@@ -463,7 +464,16 @@
       while (done < pages) {
         if (o.isCancelled()) throw new Error('Cancelled');
         while (sent < pages && sent - done < W) { await t.flashSend(frameP(sent)); sent++; }
-        await ack(0x50, 'Write page ' + (done + 1) + '/' + pages);
+        try {
+          await ack(0x50, 'Write page ' + (done + 1) + '/' + pages);
+          lostRun = 0;
+        } catch (e) {
+          // A lost notification must not fail the upload: verify reads every page back anyway.
+          if (e.soft && lostRun < 2) {
+            lostRun++; lostAcks++;
+            o.log('Lost a write acknowledgement for page ' + (done + 1) + '/' + pages + '; continuing (verify will check it).');
+          } else throw e;
+        }
         done++;
         o.onProgress({ phase: 'Writing', done, total: pages });
       }
@@ -516,7 +526,8 @@
     }
     res.phases.totalMs = now() - T0;
     res.retries = totalRetries;
-    res.strayAcks = strays;
+    res.strayAcks = strays; res.lostAcks = lostAcks;
+    if (lostAcks) o.log('Note: ' + lostAcks + ' write acknowledgement(s) were lost on the way (pages were still verified).');
     if (strays) o.log('Note: ' + strays + ' stray bridge acknowledgements were ignored in this upload (pages were still verified).');
     res.ok = true;
     return res;
